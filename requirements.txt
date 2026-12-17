@@ -1,0 +1,4 @@
+# Modified for mail-mcp.
+fastmcp==3.4.13
+exchangelib==5.6.0
+tzlocal==5.4.5

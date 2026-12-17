@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 172 44" width="172" height="44">
+  <title>mail-mcp</title>
+  <path fill="#7af0d8" d="M2 9 21 22 40 9v8L21 30 2 17Z"/>
+  <path fill="#fff" d="M2 20 10 25.5V36H6a4 4 0 0 1-4-4ZM40 20l-8 5.5V36h4a4 4 0 0 0 4-4ZM7 8h28L21 17.5Z"/>
+  <g fill="none" stroke="#fff" stroke-width="3.1" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M52 30V18m0 4a4.6 4.6 0 0 1 9.2 0v8-8a4.6 4.6 0 0 1 9.2 0v8"/>
+    <ellipse cx="81.3" cy="24" rx="5.6" ry="6.3"/><path d="M87 18v12m6-12v12m0-18v.2m6-.2v18m6-7h6"/>
+    <path d="M117 30V18m0 4a4.6 4.6 0 0 1 9.2 0v8-8a4.6 4.6 0 0 1 9.2 0v8m15-11a6.3 6.3 0 1 0 0 10M156 18v18"/>
+    <ellipse cx="161.7" cy="24" rx="5.7" ry="6.3"/>
+  </g>
+</svg>

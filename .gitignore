@@ -1,0 +1,44 @@
+# Python, test and packaging artifacts
+__pycache__/
+*.py[cod]
+.venv*/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage*
+htmlcov/
+build/
+dist/
+*.egg-info/
+*.whl
+
+# Local configuration, account data and mail exports
+.env
+.env.*
+*.dpapi
+*.log
+*.tmp
+*.pem
+*.key
+*.pfx
+*.p12
+*.eml
+*.msg
+*.mbox
+*.pst
+*.ost
+config.json
+credentials.json
+autodiscover.json
+mail-defaults.json
+mcp-config.json
+.mcp.json
+.mail-mcp/
+
+# Local editors and operating system
+.idea/
+.vscode/
+Thumbs.db
+Desktop.ini
+.DS_Store

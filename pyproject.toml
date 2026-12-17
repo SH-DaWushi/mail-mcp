@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=77.0.3"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mail-mcp"
+description = "Read-only EWS, IMAP and POP3 tools for MCP on Windows, with optional SMTP login checks"
+readme = "README.md"
+requires-python = ">=3.12"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+classifiers = [
+    "Operating System :: Microsoft :: Windows",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Communications :: Email",
+]
+dynamic = ["version", "dependencies"]
+
+[project.urls]
+Repository = "https://github.com/SH-DaWushi/mail-mcp"
+
+[project.scripts]
+mail-mcp = "server:main"
+
+[tool.setuptools]
+packages = ["exmcp"]
+py-modules = ["server"]
+include-package-data = false
+
+[tool.setuptools.dynamic]
+version = {attr = "exmcp.__version__"}
+dependencies = {file = ["requirements.txt"]}
+
+[tool.setuptools.package-data]
+exmcp = ["assets/form.html", "assets/form.css", "assets/form.js", "assets/logo.svg", "assets/logo.png"]

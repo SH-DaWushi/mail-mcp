@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>连接企业邮箱 · mail-mcp</title>
+  <style>$styles</style>
+</head>
+<body>
+<main>
+  <aside>
+    <div class="logo">$logo</div>
+    <div class="intro">
+      <h2>企业邮箱</h2>
+      <p>在本机验证身份，连接你的工作邮箱。</p>
+    </div>
+    <svg class="art" viewBox="0 0 400 240" fill="none" aria-hidden="true">
+      <defs>
+        <linearGradient id="wing" x1="0" y1="0" x2="1" y2="1">
+          <stop stop-color="#fff"/><stop offset="1" stop-color="#aeffef"/>
+        </linearGradient>
+        <pattern id="grid" width="17" height="17" patternUnits="userSpaceOnUse">
+          <circle cx="1" cy="1" r="1" fill="#c2fff6" opacity=".2"/>
+        </pattern>
+      </defs>
+      <rect x="53" y="34" width="286" height="192" fill="url(#grid)"/>
+      <g stroke="#94ece3" opacity=".22" transform="rotate(-23 202 126)">
+        <ellipse cx="202" cy="126" rx="198" ry="74"/>
+        <ellipse cx="202" cy="126" rx="241" ry="101"/>
+        <circle cx="202" cy="126" r="97"/>
+      </g>
+      <path d="M-1 193Q86 209 107 165C124 133 79 127 86 165C92 194 141 194 179 152" stroke="#88efdc" stroke-width="1.8" stroke-dasharray="4 6" stroke-linecap="round"/>
+      <path d="M132 99 290 46 195 124Z" fill="url(#wing)"/>
+      <path d="M195 124 290 46 207 135 201 169Z" fill="#6ddccf"/>
+      <path d="M201 169 207 135 225 142Z" fill="#2ca9b2"/>
+      <path d="M207 135 290 46 259 165Z" fill="url(#wing)"/>
+      <g fill="#a0ffdf"><circle cx="50" cy="125" r="3"/><circle cx="329" cy="137" r="3"/>
+        <path d="M114 49l2 7 7 2-7 2-2 7-2-7-7-2 7-2Z M294 182l1 5 5 1-5 1-1 5-1-5-5-1 5-1Z"/></g>
+    </svg>
+    <div class="privacy">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5l8-3 8 3v6q0 7-8 11-8-4-8-11Z M8.5 11.5l2.5 2.5 5-5"/></svg>
+      <div>本机加密保存<p>密码不经过 AI 对话。</p></div>
+    </div>
+    <small>© SYSTEX</small>
+  </aside>
+  <section class="card">
+    <header><h1>连接邮箱</h1><span class="badge">本机认证</span></header>
+    <noscript>此页面需要 JavaScript。请启用后重新发起认证。</noscript>
+    <form method="post" autocomplete="off" data-initial="$initial">
+      <input type="hidden" name="token" value="$token">
+      <p id="reason" class="notice">$reason</p>
+      <fieldset id="fields" disabled>
+        <fieldset aria-describedby="scope">
+          <legend>连接协议</legend>
+          <div class="tabs">
+            <label><input type="radio" name="protocol" value="ews" checked><span>EWS</span></label>
+            <label><input type="radio" name="protocol" value="imap"><span>IMAP</span></label>
+            <label><input type="radio" name="protocol" value="pop3"><span>POP3</span></label>
+            <label><input type="radio" name="protocol" value="smtp"><span>SMTP</span></label>
+          </div>
+          <p id="scope" class="scope">邮箱仅供读取。SMTP 只验证登录，不发送邮件。</p>
+        </fieldset>
+        <label>完整邮箱地址<input name="email" type="email" placeholder="name@example.com" autocomplete="email" spellcheck="false" required></label>
+        <label>登录账号<input name="username" type="text" value="$username" placeholder="$account" autocomplete="username" spellcheck="false" required></label>
+        <label for="password">密码</label>
+        <div class="pw">
+          <input id="password" name="password" type="password" placeholder="输入邮箱密码或授权码" autocomplete="current-password" required>
+          <button id="reveal" type="button" aria-label="显示密码" aria-pressed="false">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12q10-15 20 0-10 15-20 0Z"/><circle cx="12" cy="12" r="3"/><path class="slash" d="m4 4 16 16"/></svg>
+          </button>
+        </div>
+        <details id="settings">
+          <summary><span>服务器设置</span><span id="target"></span></summary>
+          <fieldset id="ews">
+            <label>Exchange 服务地址<input type="url" name="service_endpoint" pattern="https://.+" title="请输入 HTTPS 地址" placeholder="留空自动发现，或填写 HTTPS 地址"></label>
+            <div class="row">
+              <label>登录域<input name="domain" placeholder="可选"></label>
+              <label>认证方式<select name="auth_type"><option>NTLM</option><option value="basic">Basic</option><option value="digest">Digest</option></select></label>
+            </div>
+            <label>Exchange 版本<select name="version">
+              <option value="">自动识别</option><option>Exchange2019</option><option>Exchange2016</option>
+              <option>Exchange2013_SP1</option><option>Exchange2013</option><option>Exchange2010_SP1</option><option>Exchange2010</option>
+            </select></label>
+          </fieldset>
+          <fieldset id="server">
+            <label><span id="serverLabel">收件服务器</span><input name="host" placeholder="imap.example.com" required></label>
+            <div class="row">
+              <label>端口<input name="port" type="number" min="1" max="65535" required></label>
+              <label>加密方式<select name="security"><option value="ssl">SSL/TLS</option><option value="starttls">STARTTLS</option></select></label>
+            </div>
+            <label id="sent">已发送文件夹<input name="imap_sent" placeholder="可选，例如 Sent"></label>
+          </fieldset>
+          <label id="include"><input name="smtp_enabled" type="checkbox">同时验证 SMTP（使用相同账号和密码）</label>
+          <fieldset id="outgoing">
+            <label>发件服务器<input name="smtp_host" placeholder="smtp.example.com" required></label>
+            <div class="row">
+              <label>SMTP 端口<input name="smtp_port" type="number" min="1" max="65535" required></label>
+              <label>加密方式<select name="smtp_security"><option value="ssl">SSL/TLS</option><option value="starttls">STARTTLS</option></select></label>
+            </div>
+          </fieldset>
+        </details>
+        <p id="error" role="alert" tabindex="-1"></p>
+        <button id="submit" type="submit">验证并保存</button>
+      </fieldset>
+      <p id="status" role="status">提交密码前请核对目标服务器。刷新或超时后需重新发起。</p>
+    </form>
+    <div id="success" hidden tabindex="-1" role="status">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5L20 7"/></svg>
+      <h2>邮箱已连接</h2>
+      <p>验证成功，凭据已在本机加密保存。<br>可以关闭此页，返回工作台。</p>
+    </div>
+  </section>
+</main>
+<script>$script</script>
+</body>
+</html>
