@@ -5,6 +5,7 @@
   const form = document.querySelector('form');
   const fields = form.elements;
   const config = JSON.parse(form.dataset.initial);
+  const {managed, email_domains: domains, email, ...connection} = config;
   const ports = {
     imap: {ssl: 993, starttls: 143},
     pop3: {ssl: 995, starttls: 110},
@@ -20,7 +21,13 @@
   const initial = String(config.protocol || 'ews').toLowerCase();
   let protocol = Object.hasOwn(ports, initial) ? initial : 'ews';
   fields.protocol.value = protocol;
-  for (const key of ['email', 'imap_sent', 'domain', 'service_endpoint', 'version', 'smtp_host']) {
+  fields.email.value = email || '';
+  if (domains?.length) {
+    id('domains').textContent = '允许的邮箱域：' + domains.map(domain => '@' + domain).join('、');
+    id('domains').hidden = false;
+    fields.email.placeholder = 'name@' + domains[0];
+  }
+  for (const key of ['imap_sent', 'domain', 'service_endpoint', 'version', 'smtp_host']) {
     fields[key].value = config[key] || '';
   }
   fields.auth_type.value = /^(basic|digest)$/i.test(config.auth_type)
@@ -68,18 +75,51 @@
     settings.open = !ews || outgoing.checked || Boolean(fields.service_endpoint.value);
     refresh();
   }
-  selectProtocol(protocol);
-  fields.security.addEventListener('change', () => {
-    fields.port.value = ports[protocol][fields.security.value];
-  });
-  fields.smtp_security.addEventListener('change', () => {
-    fields.smtp_port.value = ports.smtp[fields.smtp_security.value];
-  });
-  form.addEventListener('change', event => {
-    if (event.target.name === 'protocol') selectProtocol(event.target.value);
-  });
-  settings.addEventListener('input', refresh);
-  settings.addEventListener('invalid', () => { settings.open = true; }, true);
+
+  function showManaged() {
+    id('picker').disabled = id('picker').hidden = settings.hidden = true;
+    settings.querySelectorAll('input, select').forEach(input => { input.disabled = true; });
+    const row = (label, value) => {
+      const name = document.createElement('dt');
+      const detail = document.createElement('dd');
+      name.textContent = label;
+      detail.textContent = value;
+      id('conditions').append(name, detail);
+    };
+    const server = (host, port, security) => {
+      const address = host.includes(':') ? '[' + host + ']' : host;
+      return address + ':' + port + ' · ' + (security === 'starttls' ? 'STARTTLS' : 'SSL/TLS');
+    };
+    if (protocol === 'ews') {
+      row('EWS', config.service_endpoint || '按邮箱域自动发现');
+      row('认证方式', 'HTTPS · ' + config.auth_type);
+      if (config.domain) row('登录域', config.domain);
+      if (config.version) row('版本', config.version);
+      if (config.default_timezone) row('时区', config.default_timezone);
+    } else {
+      row(protocol.toUpperCase(), server(config.host, config.port, config.security));
+      if (protocol === 'imap' && config.imap_sent) row('已发送', config.imap_sent);
+    }
+    if (config.smtp_enabled) row('SMTP', server(config.smtp_host, config.smtp_port, config.smtp_security));
+    id('managed').hidden = false;
+  }
+
+  if (managed) {
+    showManaged();
+  } else {
+    selectProtocol(protocol);
+    fields.security.addEventListener('change', () => {
+      fields.port.value = ports[protocol][fields.security.value];
+    });
+    fields.smtp_security.addEventListener('change', () => {
+      fields.smtp_port.value = ports.smtp[fields.smtp_security.value];
+    });
+    form.addEventListener('change', event => {
+      if (event.target.name === 'protocol') selectProtocol(event.target.value);
+    });
+    settings.addEventListener('input', refresh);
+    settings.addEventListener('invalid', () => { settings.open = true; }, true);
+  }
   function mask(show) {
     password.type = show ? 'text' : 'password';
     reveal.setAttribute('aria-pressed', String(show));
@@ -101,10 +141,16 @@
     for (const key in data) {
       if (key !== 'password' && key !== 'token') data[key] = data[key].trim();
     }
-    data.smtp_enabled = protocol !== 'smtp' && outgoing.checked;
-    if (protocol === 'ews' && config.default_timezone) data.default_timezone = config.default_timezone;
-    if (data.port) data.port = Number(data.port);
-    if (data.smtp_port) data.smtp_port = Number(data.smtp_port);
+    if (managed) {
+      // Disabled controls are absent from FormData. The server independently
+      // checks the submitted connection against the administrator's policy.
+      Object.assign(data, connection);
+    } else {
+      data.smtp_enabled = protocol !== 'smtp' && outgoing.checked;
+      if (protocol === 'ews' && config.default_timezone) data.default_timezone = config.default_timezone;
+      if (data.port) data.port = Number(data.port);
+      if (data.smtp_port) data.smtp_port = Number(data.smtp_port);
+    }
     error.textContent = '';
     id('reason').hidden = true;
     id('fields').disabled = true;

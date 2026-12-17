@@ -8,10 +8,23 @@
 from __future__ import annotations
 
 import os
+import sys
 import tempfile
 import time
 
 APP_DIR_NAME = "mail-mcp"
+
+
+def prepare_frozen_environment() -> None:
+    """Run before TLS imports. Keep system trust, proxy routing and MAIL_MCP_HOME."""
+    if not getattr(sys, "frozen", False):
+        return
+    for key in (
+        "EXMCP_HOME", "BROWSER", "OPENSSL_CONF", "OPENSSL_CONF_INCLUDE", "OPENSSL_MODULES",
+        "OPENSSL_ENGINES", "SSLKEYLOGFILE", "SSL_CERT_FILE", "SSL_CERT_DIR",
+        "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE",
+    ):
+        os.environ.pop(key, None)
 
 
 def data_home() -> str:

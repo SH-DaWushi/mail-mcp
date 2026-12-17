@@ -12,6 +12,12 @@ build/
 dist/
 *.egg-info/
 *.whl
+*.exe
+*.zip
+*.spec
+*.pyd
+*.dll
+pip-*/
 
 # Local configuration, account data and mail exports
 .env

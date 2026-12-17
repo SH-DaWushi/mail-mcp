@@ -52,7 +52,11 @@
       <input type="hidden" name="token" value="$token">
       <p id="reason" class="notice">$reason</p>
       <fieldset id="fields" disabled>
-        <fieldset aria-describedby="scope">
+        <div id="managed" hidden>
+          <strong>连接设置已由管理员配置</strong>
+          <dl id="conditions"></dl>
+        </div>
+        <fieldset id="picker" aria-describedby="scope">
           <legend>连接协议</legend>
           <div class="tabs">
             <label><input type="radio" name="protocol" value="ews" checked><span>EWS</span></label>
@@ -60,9 +64,10 @@
             <label><input type="radio" name="protocol" value="pop3"><span>POP3</span></label>
             <label><input type="radio" name="protocol" value="smtp"><span>SMTP</span></label>
           </div>
-          <p id="scope" class="scope">邮箱仅供读取。SMTP 只验证登录，不发送邮件。</p>
         </fieldset>
-        <label>完整邮箱地址<input name="email" type="email" placeholder="name@example.com" autocomplete="email" spellcheck="false" required></label>
+        <p id="scope" class="scope">邮箱仅供读取。SMTP 只验证登录，不发送邮件。</p>
+        <label>完整邮箱地址<input name="email" type="email" placeholder="name@example.com" autocomplete="email" spellcheck="false" aria-describedby="domains" required></label>
+        <p id="domains" class="scope" hidden></p>
         <label>登录账号<input name="username" type="text" value="$username" placeholder="$account" autocomplete="username" spellcheck="false" required></label>
         <label for="password">密码</label>
         <div class="pw">

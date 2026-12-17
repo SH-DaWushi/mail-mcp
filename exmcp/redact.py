@@ -53,16 +53,19 @@ class PrivateSubjectConfigError(ValueError):
 
 
 def _private_subjects() -> list[str]:
+    from . import deployment
+
+    configured = deployment.load().private_subjects
     raw = os.environ.get("MAIL_MCP_PRIVATE_SUBJECTS")
     if raw is None:
-        return []
+        return list(configured)
     try:
         terms = json.loads(raw)
     except (ValueError, RecursionError):
         terms = None
     if not isinstance(terms, list) or not all(isinstance(t, str) and t.strip() for t in terms):
         raise PrivateSubjectConfigError("MAIL_MCP_PRIVATE_SUBJECTS 必须是非空字符串组成的 JSON 数组。")
-    return terms
+    return [*configured, *terms]
 
 
 def is_confidential(subject: str | None) -> bool:

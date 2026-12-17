@@ -1,9 +1,10 @@
 """Offline MCP surface tests: synthetic snapshots, mocked I/O, isolated home."""
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 import json
 import os
 from pathlib import Path
+import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -16,8 +17,8 @@ from exmcp import client, credentials, mail_queries, queries, readonly, redact, 
 
 
 def snapshot(protocol="imap", **options):
-    profile = client.Config(email="private-login@example.com", protocol=protocol,
-                            host="host.example.com", **options)
+    profile = client.config_from_form(dict(email="private-login@example.com", protocol=protocol,
+                                           host="host.example.com", smtp_host="smtp.example.com", **options))
     return credentials.Credential(profile.email, "synthetic-secret", saved_at=10,
                                   profile=profile.to_dict())
 
@@ -38,6 +39,12 @@ class MailServerTests(unittest.TestCase):
         self.ews_verify = self.enterContext(patch.object(transport, "verify_ews"))
         self.connect = self.enterContext(patch.object(client, "connect"))
         self.session = self.enterContext(patch.object(transport, "session", side_effect=AssertionError))
+
+    def frozen(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(sys, "frozen", True, create=True))
+        self.enterContext(patch.object(sys, "executable", str(root / "mail-mcp.exe")))
+        return root / "mail-mcp.json"
 
     def assert_private(self, result):
         text = json.dumps(result)
@@ -228,11 +235,82 @@ class MailServerTests(unittest.TestCase):
         self.load.assert_not_called()
         self.prompt.assert_not_called()
 
+    def test_frozen_missing_or_invalid_policy_stops_before_stdio(self):
+        path = self.frozen()
+        with patch.object(server.mcp, "run") as run:
+            for text in (None, '{"mode":"raw-message"}', '{"mode":"managed"}'):
+                if text:
+                    path.write_text(text, encoding="utf-8")
+                for args in ([], ["--check-config"], ["--setup"], ["--selftest"]):
+                    out, err = StringIO(), StringIO()
+                    with redirect_stdout(out), redirect_stderr(err):
+                        self.assertEqual(server.main(args), 2)
+                    self.assertEqual(out.getvalue(), "")
+                    self.assertEqual(json.loads(err.getvalue())["kind"], "deployment")
+                    self.assert_private(err.getvalue())
+            run.assert_not_called()
+        self.load.assert_not_called()
+        self.prompt.assert_not_called()
+
+    def test_frozen_policy_summary_and_new_target_require_login(self):
+        path = self.frozen()
+        policy = {"mode": "managed", "email_domains": ["example.com"], "private_subjects": ["raw-message"],
+                  "connection": dict(protocol="imap", host="host.example.com", port=993, security="ssl")}
+        path.write_text(json.dumps(policy), encoding="utf-8")
+        out = StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(server.main(["--check-config"]), 0)
+        self.assertEqual(json.loads(out.getvalue()), {"ok": True, "mode": "managed", "protocol": "imap",
+                                                      "email_domain_count": 1, "private_subject_count": 1})
+        self.load.assert_not_called()
+        self.assertTrue(server.credential_status()["ok"])
+        policy["connection"]["host"] = "new.example.com"
+        path.write_text(json.dumps(policy), encoding="utf-8")
+        with patch.object(mail_queries, "dispatch") as dispatch:
+            for fn in (server.configure, server.credential_status, server.verify_connection, server.list_folders):
+                result = fn()
+                self.assertTrue(result["need_credential"] and result["likely_invalid"])
+                self.assertIn("重新登录", result["reason"])
+                self.assert_private(result)
+            dispatch.assert_not_called()
+        self.verify.assert_not_called()
+        self.prompt.assert_called_once()
+        self.failure.assert_not_called()
+
+    def test_frozen_interactive_ignores_legacy_addresses_and_forbids_prefill(self):
+        self.frozen().write_text('{"mode":"interactive"}', encoding="utf-8")
+        self.load.return_value = None
+        with patch.object(client, "save_config") as save, patch.object(client, "load_config") as load:
+            self.assertFalse(server.configure()["configured"])
+            for args in ({"email": self.cred.username}, {"domain": "example.com"}, {"max_items": 1},
+                         {"service_endpoint": "https://host.example.com/EWS/Exchange.asmx"}):
+                self.assertEqual(server.configure(**args)["kind"], "configuration_locked")
+            self.load.return_value = credentials.Credential("legacy", "test")
+            self.assertTrue(server.verify_connection()["need_credential"])
+            save.assert_not_called()
+            load.assert_not_called()
+        self.ews_verify.assert_not_called()
+
+    def test_selftest_does_not_echo_failures_or_open_store(self):
+        output = StringIO()
+        with redirect_stdout(output), patch.object(server.dpapi, "encrypt", side_effect=OSError("raw-message")), \
+                patch.object(server.credential_ui, "form_html", side_effect=ValueError("raw-message")):
+            self.assertEqual(server.main(["--selftest"]), 1)
+        result = json.loads(output.getvalue())
+        self.assertFalse(result["ui_ready"] or result["dpapi_ready"] or result["all_passed"] or result["ok"])
+        self.assert_private(result)
+        self.load.assert_not_called()
+        self.prompt.assert_not_called()
+
     def test_cli_offline_and_setup(self):
+        if os.name != "nt":
+            self.enterContext(patch.object(server.dpapi, "encrypt", lambda data, _: data))
+            self.enterContext(patch.object(server.dpapi, "decrypt", lambda data, _: data))
         output = StringIO()
         with redirect_stdout(output):
             self.assertEqual(server.main(["--selftest"]), 0)
-        self.assertTrue(json.loads(output.getvalue())["all_passed"])
+        result = json.loads(output.getvalue())
+        self.assertTrue(result["all_passed"] and result["ui_ready"] and result["dpapi_ready"])
         self.load.assert_not_called()
         self.prompt.assert_not_called()
         self.prompt.return_value = self.cred

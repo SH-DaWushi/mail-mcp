@@ -57,6 +57,12 @@ button {border:none; background:transparent}
 .tabs label:hover span {color:var(--accent)}
 .tabs input:checked+span {background:white; color:var(--accent); box-shadow:0 1px 5px #23426324,inset 0 0 0 1px #c9dce7}
 .scope {font-size:.84rem; margin-top:7px; color:var(--muted)}
+#domains {overflow-wrap:anywhere; color:var(--accent)}
+#managed {padding:12px 15px; border-radius:10px; background:#eff7f8; font-size:.9rem}
+#managed strong {color:var(--accent)}
+#conditions {display:grid; grid-template-columns:auto 1fr; gap:3px 12px; margin:6px 0 0}
+#conditions dt {color:var(--muted)}
+#conditions dd {margin:0; overflow-wrap:anywhere}
 .pw {position:relative}
 #password {padding-right:48px}
 #reveal {position:absolute; right:1px; top:1px; width:44px; height:42px; display:grid; place-items:center; color:var(--muted); border-radius:8px}

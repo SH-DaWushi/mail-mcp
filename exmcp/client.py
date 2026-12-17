@@ -16,6 +16,7 @@ import ipaddress
 import json
 import os
 import re
+import sys
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -402,7 +403,9 @@ def _resolve_timezone(name: str) -> Any:
 
 
 def check_binding(cfg: Config, cred: Credential | None) -> None:
-    """调用者提供的配置必须与凭据里的配置一致，旧记录只允许原 EWS。"""
+    """验证原连接，绝不把现有凭据改绑到部署文件指定的新服务器。"""
+    from . import deployment
+
     if not cfg.email:
         raise ConfigMissing("尚未配置邮箱地址。")
     if not cred or not cred.username or not cred.password:
@@ -412,8 +415,12 @@ def check_binding(cfg: Config, cred: Credential | None) -> None:
     profile = getattr(cred, "profile", None)
     if profile and (not isinstance(profile, dict) or Config.from_dict(profile) != cfg):
         raise ConnectionFailed("连接配置与凭据不匹配，请重新录入。")
-    if not profile and cred.saved_at and (cfg.protocol != "ews" or cfg.smtp_enabled):
-        raise ConnectionFailed("旧凭据仅能用于原 Exchange 连接，请重新录入。")
+    policy = deployment.check(cfg)
+    if not profile and (policy.managed or getattr(sys, "frozen", False)
+                        or cfg.protocol != "ews" or cfg.smtp_enabled or cfg != load_config(cred)):
+        raise ConnectionFailed("凭据未绑定到允许的连接，请重新录入。")
+    if profile and cred.domain != cfg.domain:
+        raise ConnectionFailed("登录域与绑定配置不匹配，请重新录入。")
 
 
 def _discover_endpoint(email: str, login: Any) -> str:

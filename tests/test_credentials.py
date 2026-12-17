@@ -1,6 +1,7 @@
 """Synthetic loopback requests only; never use a browser, mailbox or existing data."""
 import json
 import os
+import sys
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -9,6 +10,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
+
+import anyio
 
 from exmcp import client, credentials as auth, dpapi, paths, transport
 
@@ -169,6 +172,107 @@ class CredentialsTest(unittest.TestCase):
         self.browser.side_effect = browser
         self.assertIsNone(auth.prompt_in_browser())
         self.browser.assert_called_once()
+
+    def test_frozen_environment_preserves_data_home_and_network_routing(self):
+        env = dict(BROWSER="ignored", EXMCP_HOME="ignored", SSLKEYLOGFILE="ignored",
+                   REQUESTS_CA_BUNDLE="ignored", SSL_CERT_FILE="ignored", OPENSSL_CONF="ignored")
+        with patch.dict(os.environ, **env, HTTPS_PROXY="http://proxy.invalid"), \
+                patch.object(sys, "frozen", True, create=True):
+            paths.prepare_frozen_environment()
+            self.assertFalse(set(env) & set(os.environ))
+            self.assertEqual(Path(paths.data_home()), self.root)
+            self.assertEqual(os.environ["HTTPS_PROXY"], "http://proxy.invalid")
+
+    def test_managed_relogin_and_post_enforcement(self):
+        path = self.root / "mail-mcp.json"
+        connection = {k: v for k, v in FORM.items() if k not in ("username", "password", "email")}
+        policy = {"mode": "managed", "email_domains": ["example.test"], "connection": connection}
+        path.write_text(json.dumps(policy), encoding="utf-8")
+        old = client.config_from_form({**FORM, "host": "old.example.test"})
+        auth.save_credential(auth.Credential("saved-user", "old-password", profile=old.to_dict()))
+
+        def browser(url):
+            page = Loopback(url)
+            html = page.request("GET", page.path)[1]
+            self.assertIn(auth.RELOGIN, html)
+            self.assertIn(FORM["host"], html)
+            self.assertNotIn("old.example.test", html)
+            self.assertNotIn("old-password", html)
+            for changes in ({"host": "old.example.test"}, {"email": "user@other.test"}, {"port": 994},
+                            {"smtp_enabled": False}, {"smtp_host": "another.example.test"}):
+                code, result = page.post(**changes)
+                self.assertEqual(code, 400)
+                self.assertTrue(result["message"])
+            self.verify.assert_not_called()
+            self.assertEqual(auth.load_credential().profile, old.to_dict())
+            self.assertEqual(page.post(), (200, {"ok": True}))
+
+        with patch.object(sys, "frozen", True, create=True), \
+                patch.object(sys, "executable", str(self.root / "mail-mcp.exe")), \
+                patch.object(os, "startfile", side_effect=browser, create=True):
+            saved = auth.prompt_in_browser(timeout_s=5)
+        self.assertEqual(saved.profile, client.config_from_form(FORM).to_dict())
+        self.verify.assert_called_once()
+        self.browser.assert_not_called()
+
+    def test_policy_change_during_verification_prevents_commit(self):
+        path = self.root / "mail-mcp.json"
+        path.write_text('{"mode":"interactive"}', encoding="utf-8")
+
+        def change_policy(*args):
+            path.write_text('{"mode":"interactive","email_domains":["other.test"]}', encoding="utf-8")
+
+        def browser(url):
+            code, result = Loopback(url).post()
+            self.assertEqual(code, 400)
+            self.assertTrue(result["message"])
+            raise OSError  # Close the synthetic browser without waiting for another POST.
+
+        self.verify.side_effect = change_policy
+        with patch.object(sys, "frozen", True, create=True), \
+                patch.object(sys, "executable", str(self.root / "mail-mcp.exe")), \
+                patch.object(os, "startfile", side_effect=browser, create=True):
+            self.assertIsNone(auth.prompt_in_browser(timeout_s=5))
+        self.verify.assert_called_once()
+        self.assertIsNone(auth.load_credential())
+
+    def test_request_cancellation_releases_prompt(self):
+        opened = threading.Event()
+
+        def browser(url, new):
+            opened.set()
+            return True
+
+        async def cancel_request():
+            async with anyio.create_task_group() as group:
+                group.start_soon(anyio.to_thread.run_sync, lambda: auth.prompt_in_browser(timeout_s=5))
+                self.assertTrue(await anyio.to_thread.run_sync(opened.wait, 2))
+                group.cancel_scope.cancel()
+
+        self.browser.side_effect = browser
+        start = auth.time.monotonic()
+        anyio.run(cancel_request)
+        self.assertLess(auth.time.monotonic() - start, 4)
+        self.assertFalse(auth._prompt_lock.locked())
+        self.assertIsNone(auth.load_credential())
+
+    def test_finished_only_after_success_response(self):
+        reply = auth._Handler._reply
+        premature = []
+
+        def observe(handler, code, message=""):
+            if code == 200:
+                premature.append(handler.server.finished.is_set())
+            reply(handler, code, message)
+
+        def browser(url, new):
+            self.assertEqual(Loopback(url).post(), (200, {"ok": True}))
+            return True
+
+        self.browser.side_effect = browser
+        with patch.object(auth._Handler, "_reply", observe):
+            self.assertIsNotNone(auth.prompt_in_browser(timeout_s=5))
+        self.assertEqual(premature, [False])
 
     def test_smtp_errors_are_distinct_and_static(self):
         self.verify.side_effect = [transport.SMTPRejected("hidden"), transport.SMTPFailed("hidden")]

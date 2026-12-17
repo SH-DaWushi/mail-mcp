@@ -6,12 +6,21 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import secrets
+import sys
 import threading
 from typing import Any
 
+from exmcp.paths import audit, prepare_frozen_environment
+
+prepare_frozen_environment()
+
 from fastmcp import FastMCP
 
-from exmcp import __version__, client, credentials, mail_queries, queries, readonly, redact, transport
+from exmcp import (
+    __version__, client, credential_ui, credentials, deployment, dpapi, mail_queries,
+    queries, readonly, redact, transport,
+)
 from exmcp.client import (
     ConfigMissing,
     ConnectionFailed,
@@ -20,7 +29,6 @@ from exmcp.client import (
     ExchangeError,
     ReadOnlyGuardTripped,
 )
-from exmcp.paths import audit
 
 mcp = FastMCP("mail-mcp", version=__version__, mask_error_details=True)
 
@@ -57,6 +65,10 @@ def _guarded(fn: Any, *a: Any, **kw: Any) -> dict[str, Any]:
         return redact.scrub(payload)
     except ConfigMissing:
         return {**_need_credential("请在本机完成邮箱设置。"), "status": "config_required"}
+    except credentials.ProfileChanged:
+        return {**_need_credential(credentials.RELOGIN), "likely_invalid": True}
+    except deployment.DeploymentError:
+        return _fail("请联系管理员检查部署配置，然后重新登录。", kind="deployment")
     except CredentialMissing:
         return _need_credential("没有可用的本地凭据。")
     except CredentialExpired:
@@ -94,7 +106,7 @@ def _public_config(cfg: client.Config) -> dict[str, Any]:
 
 def _status() -> dict[str, Any]:
     cred = credentials.load_credential()
-    cfg = client.load_config(cred)
+    cfg = credentials.checked_config(cred)
     stale = bool(cred and (cred.fail_count or not cred.password))
     return {
         "configured": bool(cfg.email),
@@ -116,7 +128,7 @@ def configure(
     auth_type: str = "",
     max_items: int = 0,
 ) -> dict[str, Any]:
-    """无参数查看脱敏配置。仅首次设置前可预填旧版 EWS 参数（明文保存）。
+    """无参数查看脱敏配置。编译版和受管模式均不允许写入；源码交互版首次设置前可预填 EWS 参数。
 
     建议直接使用 setup_credential 选择协议并在本机核对服务器，切换账号或端点也必须使用该表单。
     不要传入登录名或密码。
@@ -124,6 +136,8 @@ def configure(
     def save() -> dict[str, Any]:
         if not any((email, domain, service_endpoint, version, auth_type, max_items)):
             return {**_status(), "config_file": client.CONFIG_FILE}
+        if getattr(sys, "frozen", False) or deployment.load().managed:
+            return _fail("不允许通过 MCP 写入配置，请使用本机认证页。", kind="configuration_locked")
         # Fail closed even if an existing credential cannot be decrypted right now.
         if credentials.load_credential() is not None or os.path.lexists(credentials.cred_path()):
             return _fail("已有凭据，请用 setup_credential 在本机重新验证并更改配置。",
@@ -240,7 +254,7 @@ def _execute(name: str, cred: credentials.Credential | None, *args: Any) -> dict
         raise CredentialMissing()
     if cred.fail_count:
         raise CredentialExpired()  # Do not retry a rejected password even for verify_connection.
-    cfg = client.load_config(cred)
+    cfg = credentials.checked_config(cred)
     # Legacy credentials have no embedded profile. If clear + configure ran between
     # the two file reads, never combine the old login with a newly written endpoint.
     if not cred.profile:
@@ -261,6 +275,7 @@ def _execute(name: str, cred: credentials.Credential | None, *args: Any) -> dict
         error = exc
         if cfg.protocol == "ews" and not isinstance(exc, (
             ExchangeError, readonly.ReadOnlyViolation, client.FormError, redact.PrivateSubjectConfigError,
+            deployment.DeploymentError,
         )):
             error = client.classify_connect_error(exc)
         if isinstance(error, CredentialExpired):
@@ -280,7 +295,7 @@ def _request(name: str, *args: Any) -> dict[str, Any]:
         return _fail("请使用 0 到 100000 之间的分页、天数或长度参数。", kind="argument")
     try:
         return _execute(name, credentials.load_credential(), *args)
-    except (CredentialMissing, CredentialExpired, ConfigMissing) as exc:
+    except (CredentialMissing, CredentialExpired, ConfigMissing, credentials.ProfileChanged) as exc:
         if name == "verify_connection":
             raise
         replacement = _prompt(automatic=True, expired=isinstance(exc, CredentialExpired))
@@ -573,19 +588,46 @@ def selftest_readonly() -> dict[str, Any]:
     return _guarded(_selftest)
 
 
+def _cli_selftest() -> dict[str, Any]:
+    """Exercise bundled assets and Windows encryption without opening the user store."""
+    result = _selftest()
+    try:
+        page = credential_ui.form_html(token="offline-check", config=deployment.form_config({}))
+        ui_ready = all(part in page for part in ("offline-check", "<style>", "<script>", "/submit", "data:image/"))
+    except Exception:
+        ui_ready = False
+    try:
+        data, entropy = secrets.token_bytes(32), secrets.token_bytes(16)
+        dpapi_ready = dpapi.decrypt(dpapi.encrypt(data, entropy), entropy) == data
+    except Exception:
+        dpapi_ready = False
+    passed = result["all_passed"] and result["guard_active"] and ui_ready and dpapi_ready
+    return {**result, "ok": passed, "all_passed": passed, "ui_ready": ui_ready, "dpapi_ready": dpapi_ready}
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="mail-mcp", description="Read-only mail MCP server (stdio)")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--setup", action="store_true", help="Open the local mailbox setup page")
-    mode.add_argument("--selftest", action="store_true", help="Check EWS read-only policy offline")
+    mode.add_argument("--selftest", action="store_true", help="Check EWS policy, local UI and DPAPI offline")
+    mode.add_argument("--check-config", action="store_true", help="Validate deployment settings without opening a mailbox")
     args = parser.parse_args(argv)
+    try:
+        deployment.load()
+        redact._private_subjects()  # Also validate additional environment rules.
+        if args.check_config:
+            print(json.dumps({"ok": True, **deployment.summary()}, ensure_ascii=True))
+            return 0
+    except (deployment.DeploymentError, redact.PrivateSubjectConfigError) as exc:
+        print(json.dumps(_fail(str(exc), kind="deployment"), ensure_ascii=True), file=sys.stderr)
+        return 2
     if args.selftest or args.setup:
-        result = _guarded(_selftest if args.selftest else _setup)
+        result = _guarded(_cli_selftest if args.selftest else _setup)
         # Redirected Windows stdout may use the local ANSI code page rather than UTF-8.
         print(json.dumps(result, ensure_ascii=True))
         return 0 if result["ok"] and result.get("all_passed", True) else 1
     audit("server_start")
-    mcp.run(show_banner=False)
+    mcp.run(transport="stdio", show_banner=False)
     return 0
 
 

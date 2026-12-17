@@ -16,15 +16,19 @@ from __future__ import annotations
 import json
 import os
 import secrets
+import sys
 import threading
 import time
 import webbrowser
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from . import credential_ui, dpapi
 from .paths import atomic_write_bytes, audit, path_in_home
+
+if TYPE_CHECKING:
+    from . import client
 
 CRED_FILE = "credentials.dpapi"
 _ENTROPY = b"exchange-mcp.credentials.v1"  # 兼容显式指定目录中的旧记录
@@ -144,6 +148,32 @@ def clear_credential() -> bool:
         return True
 
 
+class ProfileChanged(RuntimeError):
+    """An old profile must not supply a password to a new deployment target."""
+
+
+RELOGIN = "已保存的邮箱设置与当前策略不符，请核对服务器并重新登录。"
+
+
+def checked_config(cred: Credential | None) -> client.Config:
+    """Return the original validated snapshot; never rebind using deployment defaults."""
+    from . import client, deployment
+
+    if not cred or not cred.profile:
+        if deployment.load().managed or getattr(sys, "frozen", False):
+            if cred:
+                raise ProfileChanged()
+            return client.Config()  # Never prefill the EXE from a writable legacy config.
+    cfg = client.load_config(cred)
+    if cred:
+        try:
+            client.check_binding(cfg, cred)
+        except (client.ExchangeError, deployment.DeploymentError):
+            deployment.load()  # Invalid policy is an operator error, not a login failure.
+            raise ProfileChanged() from None
+    return cfg
+
+
 def _mark(cred: Credential | None, success: bool) -> int:
     """仅更新仍对应本次连接的账号，不用旧快照覆盖新登录。"""
     with _store_lock:
@@ -197,6 +227,18 @@ class _PromptServer(ThreadingHTTPServer):
 
     def expired(self) -> bool:
         return self.finished.is_set() or time.monotonic() >= self.deadline
+
+    def wait_for_submission(self) -> None:
+        from anyio.from_thread import check_cancelled
+
+        while (remaining := self.deadline - time.monotonic()) > 0:
+            if self.finished.wait(min(0.25, remaining)):
+                return
+            try:
+                check_cancelled()  # MCP cancellation/EOF must also close the listening socket.
+            except RuntimeError:  # Plain --setup is not running in an AnyIO worker.
+                self.finished.wait(max(0, self.deadline - time.monotonic()))
+                return
 
     def process_request(self, request, client_address):
         if not self.slots.acquire(blocking=False):
@@ -309,7 +351,7 @@ class _Handler(BaseHTTPRequestHandler):
             st.verifying.release()
 
     def _submit(self, data: dict) -> None:
-        from . import client, transport
+        from . import client, deployment, transport
 
         st = self.server
         username = data.pop("username", None)
@@ -322,15 +364,19 @@ class _Handler(BaseHTTPRequestHandler):
             return
         try:
             cfg = client.config_from_form(data)
+            deployment.check(cfg)
             cred = Credential(username.strip(), password, cfg.domain, profile=cfg.to_dict())
-        except client.FormError as exc:
-            self._reply(400, str(exc))  # 仅此类型承诺按字段提供固定文案
+        except (client.FormError, deployment.DeploymentError) as exc:
+            self._reply(400, str(exc))  # 两类错误均只包含可展示的静态文案。
             return
         except Exception:
             self._reply(400, "配置格式有误，请检查邮箱、协议、服务器、端口和加密方式。")
             return
         try:
             transport.verify(cfg, cred)
+        except deployment.DeploymentError as exc:
+            self._reply(400, str(exc))
+            return
         except transport.SMTPRejected:
             self._reply(401, "SMTP 发件服务器拒绝了登录。请核对账号、密码或授权码，并确认已开启 SMTP 认证。")
             return
@@ -349,19 +395,27 @@ class _Handler(BaseHTTPRequestHandler):
         except Exception:
             self._reply(502, "邮箱验证未完成，请确认协议及服务是否可用，稍后重试。")
             return
-        try:
-            with st.commit_lock:
-                if st.expired():
-                    self._reply(410, _EXPIRED)
-                    return
+        with st.commit_lock:
+            if st.expired():
+                self._reply(410, _EXPIRED)
+                return
+            try:
+                deployment.check(cfg)  # The policy may have changed during verification.
                 cred.saved_at = cred.last_ok_at = time.time()
                 save_credential(cred)
-                st.result = cred
+            except deployment.DeploymentError as exc:
+                self._reply(400, str(exc))
+                return
+            except Exception:
+                self._reply(500, "验证通过但未能保存。请检查 Windows 用户加密服务、数据目录权限和剩余空间后重试。")
+                return
+            st.result = cred
+            try:
+                # Keep --setup alive until the bounded socket write has completed.
+                self._reply(200)
+                self.wfile.flush()
+            finally:
                 st.finished.set()
-        except Exception:
-            self._reply(500, "验证通过但未能保存。请检查 Windows 用户加密服务、数据目录权限和剩余空间后重试。")
-            return
-        self._reply(200)
 
 
 def prompt_in_browser(
@@ -372,7 +426,7 @@ def prompt_in_browser(
     open_browser: bool = True,
 ) -> Credential | None:
     """验证并原子保存后返回凭据；超时、已有会话或未能打开页面则返回 None。"""
-    from . import client
+    from . import deployment
 
     if not open_browser or os.environ.get("MAIL_MCP_NO_BROWSER") == "1" or timeout_s <= 0:
         return None
@@ -380,23 +434,33 @@ def prompt_in_browser(
         return None
     try:
         existing = load_credential()
+        try:
+            current = checked_config(existing).to_dict()
+        except ProfileChanged:
+            current = {}
+            reason = RELOGIN
         with _PromptServer(
             timeout_s,
             username_hint=username_hint or (existing.username if existing else ""),
             reason=reason,
             account_hint=account_hint,
-            config=client.load_config(existing).to_dict(),
+            config=deployment.form_config(current),
         ) as httpd:
             audit("credential_prompt_opened")
             thread = threading.Thread(target=httpd.serve_forever, args=(0.05,), daemon=True)
             thread.start()
             try:
                 try:
-                    opened = webbrowser.open(f"{httpd.origin}/?t={httpd.token}", new=2)
+                    url = f"{httpd.origin}/?t={httpd.token}"
+                    if getattr(sys, "frozen", False):
+                        os.startfile(url)  # Windows default handler; never a BROWSER command.
+                        opened = True
+                    else:
+                        opened = webbrowser.open(url, new=2)
                 except (OSError, webbrowser.Error):
                     opened = False
                 if opened:
-                    httpd.finished.wait(max(0, httpd.deadline - time.monotonic()))
+                    httpd.wait_for_submission()
             finally:
                 with httpd.commit_lock:
                     httpd.finished.set()  # 超时后仍在进行的验证不得再保存
