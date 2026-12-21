@@ -58,7 +58,7 @@ class TestCredentialUI(unittest.TestCase):
         self.assertEqual([a['value'] for a in page.attributes('input') if a['name'] == 'protocol'],
                          ['ews', 'imap', 'pop3', 'smtp'])
         self.assertEqual(page.attributes('small'), [{}])
-        self.assertRegex(html, r'<small>© [^<]+</small>')
+        self.assertIn('<small>© SH-DaWushi</small>', html)
 
     def test_local_logo_precedence_and_fallback(self):
         with TemporaryDirectory() as directory, patch.object(ui, '_ASSETS', Path(directory)):

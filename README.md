@@ -17,7 +17,7 @@
 
 ## Windows x64 发行版（推荐）
 
-从 [Releases](https://github.com/SH-DaWushi/mail-mcp/releases/latest) 下载 `mail-mcp-v0.1.0-windows-x64.zip`，不要下载下方的 Source code。核对发布页 SHA-256 后解压。**无需安装 Python**，不要只复制 EXE。用户配置与日志在用户目录，程序目录不需要用户写权限。
+从 [Releases](https://github.com/SH-DaWushi/mail-mcp/releases/latest) 下载名称以 `-windows-x64.zip` 结尾的发行包，不要下载下方的 Source code。核对发布页 SHA-256 后解压。**无需安装 Python**，不要只复制 EXE。用户配置与日志在用户目录，程序目录不需要用户写权限。
 
 | 文件 | 用途 |
 | --- | --- |
@@ -146,3 +146,5 @@ $py = '.\.venv-build\Scripts\python.exe'
 运行验收使用临时副本，不要用企业正式配置或真实邮箱做自动测试。程序使用 PyInstaller 目录模式的控制台入口，保留 MCP 的标准输入输出；不会为解包而启动额外的工作进程。只发布经过验证的 ZIP 与校验值，不发布构建缓存或开发环境。
 
 本项目在已有邮件连接器基础上修改为独立的多协议 MCP 服务，按 [Apache License 2.0](LICENSE) 分发；原组件许可声明保留在 [NOTICE](NOTICE)。
+
+独立版本的新增和修改部分署名 `SH-DaWushi`（2026）。认证页使用相同署名；如需替换品牌图片，可使用已获授权的 SVG 或 PNG。

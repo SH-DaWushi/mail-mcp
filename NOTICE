@@ -1,5 +1,7 @@
 mail-mcp
 
+Standalone mail-mcp modifications: Copyright 2026 SH-DaWushi
+
 This distribution includes an Apache-2.0 mail connector modified for
 standalone MCP use, multi-protocol access, local credential setup and
 read-only queries. The original connector license notice follows:
